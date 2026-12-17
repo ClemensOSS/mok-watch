@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(mok-watch VERSION 0.1.2 LANGUAGES CXX)
+project(mok-watch VERSION 0.1.3 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 find_package(Qt6 REQUIRED COMPONENTS Widgets Network Sql)
 add_library(mok STATIC src/core.cpp src/history.cpp)

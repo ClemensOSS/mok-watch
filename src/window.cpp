@@ -160,7 +160,7 @@ class Window : public QDialog
 		_check->setEnabled(ready);
 		_enroll->setEnabled(ready && _passwordSet);
 		if (_settings.keys.isEmpty())
-			_guidance->setText("Choose Add DKMS or Add…, verify the certificate, then click Apply.");
+			_guidance->setText("Choose Add certificate, select a source, verify the fingerprint, then click Apply.");
 		else if (!selected)
 			_guidance->setText("Select a certificate to check.");
 		else if (!ready)
@@ -391,8 +391,40 @@ public:
 		});
 		auto row = new QHBoxLayout;
 		panel->addLayout(row);
-		button(row, "Add…", [this] { add(QFileDialog::getOpenFileName(this, "Select public certificate")); });
-		button(row, "Add DKMS", [this] { add("/var/lib/dkms/mok.pub"); });
+		auto addCertificate = new QPushButton("Add certificate");
+		addCertificate->setAutoDefault(false);
+		auto sources = new QMenu(addCertificate);
+		addCertificate->setMenu(sources);
+		row->addWidget(addCertificate);
+		const QString dkmsPath = "/var/lib/dkms/mok.pub";
+		auto dkms = sources->addAction("DKMS signing certificate");
+		connect(sources, &QMenu::aboutToShow, this, [this, dkms, dkmsPath]
+		{
+			QString state;
+			try
+			{
+				const auto der = fromFile(dkmsPath).der;
+				for (const Key& key : std::as_const(_settings.keys))
+				{
+					if (key.der == der)
+						state = " (already listed)";
+				}
+			}
+			catch (const std::exception&)
+			{
+				state = " (unavailable)";
+			}
+			dkms->setText("DKMS signing certificate — " + dkmsPath + state);
+			dkms->setEnabled(state.isEmpty());
+		});
+		connect(dkms, &QAction::triggered, this, [this, dkmsPath]
+		{
+			guard([this, dkmsPath] { add(dkmsPath); });
+		});
+		sources->addAction("Browse for a certificate file…", this, [this]
+		{
+			guard([this] { add(QFileDialog::getOpenFileName(this, "Select a DER or PEM public certificate")); });
+		});
 		button(row, "Remove", [this]
 		{
 			require(_keys->currentRow() >= 0, "Select a certificate first");
