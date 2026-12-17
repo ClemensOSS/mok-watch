@@ -68,7 +68,10 @@ class Window : public QDialog
 	QSettings _preferences{"ClemensOSS", "MOK Watch"};
 	QPushButton* _apply = nullptr;
 	QTableWidget* _certificates = new QTableWidget;
-	QLabel* _policy = new QLabel;
+	QLabel* _startup = new QLabel;
+	QLabel* _enrollment = new QLabel;
+	QLabel* _restart = new QLabel;
+	QLabel* _unconfigured = new QLabel("No saved configuration. Add a certificate in Settings and click Apply.");
 	QLabel* _attemptSummary = new QLabel;
 	QLabel* _lastCheck = new QLabel;
 	QLabel* _savedNotice = new QLabel;
@@ -139,10 +142,10 @@ class Window : public QDialog
 	static void status(QLabel* label, bool active, const QString& on, const QString& off)
 	{
 		bool dark = label->palette().color(QPalette::Window).lightness() < 128;
-		QString color = active ? (dark ? "#62d994" : "#13753e") : (dark ? "#e5b557" : "#995400");
+		QString color = active ? (dark ? "#62d994" : "#13753e") : (dark ? "#ff8585" : "#b42331");
 		auto text = active ? on : off;
 		label->setText(QString("<b style='color:%1; font-size:large'>%2</b>&nbsp; %3")
-			.arg(color, active ? "✓" : "○", text));
+			.arg(color, active ? "✓" : "✗", text));
 		label->setAccessibleName(text);
 	}
 
@@ -221,10 +224,13 @@ class Window : public QDialog
 	{
 		bool configured = QFileInfo::exists(configPath);
 		auto saved = configured ? Settings::parse(QJsonDocument::fromJson(readFile(configPath)).object()) : Settings{};
-		auto onOff = [](bool enabled) { return enabled ? "On" : "Off"; };
-		_policy->setText(configured ? QString("Startup checks    %1       •       Automatic enrollment    %2       •       Automatic reboot    %3")
-			.arg(onOff(saved.monitor), onOff(saved.automatic), onOff(saved.reboot)) : "No saved configuration. Add a certificate in Settings and click Apply.");
-		_attemptSummary->setText(configured ? QString("Automatic attempts    %1 of %2 used").arg(_count).arg(saved.limit) : QString());
+		_unconfigured->setVisible(!configured);
+		for (auto* field : {_startup, _enrollment, _restart, _attemptSummary, _lastCheck})
+			field->setVisible(configured);
+		status(_startup, saved.monitor, "Startup checks", "Startup checks off");
+		status(_enrollment, saved.automatic, "Automatic enrollment", "Automatic enrollment off");
+		status(_restart, saved.reboot, "Automatic reboot", "Automatic reboot off");
+		_attemptSummary->setText(QString("Automatic attempts    %1 of %2 used").arg(_count).arg(saved.limit));
 		_lastCheck->setText("Last check    No checks recorded");
 		_certificates->setRowCount(0);
 		int latest = _events->rowCount();
@@ -467,19 +473,18 @@ public:
 		auto overview = new QWidget;
 		tabs->addTab(overview, "Status");
 		auto summary = new QVBoxLayout(overview);
-		auto header = new QHBoxLayout;
-		summary->addLayout(header);
-		header->addWidget(_bootStatus);
-		header->addStretch();
-		header->addWidget(_monitorStatus);
-		header->addStretch();
-		header->addWidget(_passwordStatus);
+		auto system = new QGroupBox("System status");
+		summary->addWidget(system);
+		auto indicators = new QVBoxLayout(system);
+		indicators->setSpacing(3);
+		for (auto* indicator : {_bootStatus, _monitorStatus, _passwordStatus})
+			indicators->addWidget(indicator);
 		auto configuration = new QGroupBox("Current configuration");
 		summary->addWidget(configuration);
-		auto fields = new QGridLayout(configuration);
-		fields->addWidget(_policy, 0, 0, 1, 2);
-		fields->addWidget(_attemptSummary, 1, 0);
-		fields->addWidget(_lastCheck, 1, 1);
+		auto fields = new QVBoxLayout(configuration);
+		fields->setSpacing(3);
+		for (auto* field : {_unconfigured, _startup, _enrollment, _restart, _attemptSummary, _lastCheck})
+			fields->addWidget(field);
 		_savedNotice->setText("Unsaved changes in Settings are not shown here.");
 		summary->addWidget(_savedNotice);
 		setupTable(_certificates, {"Saved certificate", "Status", "Last confirmed enrollment", "Original file"});
