@@ -21,6 +21,26 @@ static QJsonObject request()
 	return QJsonDocument::fromJson(bytes).object();
 }
 
+static QByteArray passwordHash(const QString& password, const QString& salt = {})
+{
+	require(QRegularExpression("^[a-zA-Z0-9]{8,16}\\z").match(password).hasMatch(), "Use 8 to 16 ASCII letters or digits");
+	QStringList arguments{"passwd", "-6", "-stdin"};
+	if (!salt.isEmpty())
+		arguments << "-salt" << salt;
+	auto hash = run("/usr/bin/openssl", arguments, password.toLatin1() + "\n");
+	require(hash.startsWith("$6$"), "Hash generation failed");
+	return hash;
+}
+
+static void verifyPassword()
+{
+	const auto stored = readFile(hashPath).trimmed();
+	const auto match = QRegularExpression(R"(^\$6\$([a-zA-Z0-9./]{1,16})\$[a-zA-Z0-9./]{86}\z)").match(QString::fromLatin1(stored));
+	require(match.hasMatch(), "The saved password hash is invalid. Set a new MOK password.");
+	const auto candidate = passwordHash(request()["password"].toString(), match.captured(1));
+	QTextStream(stdout) << (candidate == stored ? "match" : "mismatch") << Qt::endl;
+}
+
 static void configure(History& history, const QJsonObject& data)
 {
 	auto settings = Settings::parse(data);
@@ -29,12 +49,7 @@ static void configure(History& history, const QJsonObject& data)
 	bool replace = !password.isEmpty();
 	require(!settings.automatic || (!clear && (replace || QFileInfo::exists(hashPath))), "Set an enrollment password first");
 	if (replace)
-	{
-		require(QRegularExpression("^[a-zA-Z0-9]{8,16}\\z").match(password).hasMatch(), "Use 8 to 16 ASCII letters or digits");
-		auto hash = run("/usr/bin/openssl", {"passwd", "-6", "-stdin"}, password.toLatin1() + "\n");
-		require(hash.startsWith("$6$"), "Hash generation failed");
-		saveFile(hashPath, hash, true);
-	}
+		saveFile(hashPath, passwordHash(password), true);
 	auto json = settings.json();
 	json["passwordSet"] = !clear && QFileInfo::exists(hashPath);
 	saveFile(configPath, QJsonDocument(json).toJson(QJsonDocument::Compact));
@@ -160,6 +175,11 @@ int main(int argc, char** argv)
 	{
 		auto mode = app.arguments().value(1);
 		require(geteuid() == 0 && argc == 2, "Administrator privileges required");
+		if (mode == "--verify-password")
+		{
+			verifyPassword();
+			return 0;
+		}
 		require(mode == "--save" || mode == "--check" || mode == "--enroll" ||
 			(mode == "--boot" && getppid() == 1 && qEnvironmentVariableIsSet("INVOCATION_ID")), "Invalid operation");
 		require(QDir().mkpath("/var/lib/mok-watch") && QDir().mkpath("/etc/mok-watch"), "Cannot create settings directories");

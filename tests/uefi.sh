@@ -46,6 +46,11 @@ mokutil --sb-state
 /helper --save </request
 ls -l /etc/mok-watch/
 test "$(stat -c %a /etc/mok-watch/password.hash)" = 600 && echo hash-protected
+before=$(sha256sum /etc/mok-watch/* /var/lib/mok-watch/history.sqlite)
+test "$(/helper --verify-password </request)" = match &&
+	test "$(echo '{"password":"WrongPassword"}' | /helper --verify-password)" = mismatch &&
+	test "$before" = "$(sha256sum /etc/mok-watch/* /var/lib/mok-watch/history.sqlite)" &&
+	echo verification-passed
 /helper --check
 export INVOCATION_ID=guest
 /helper --boot
@@ -74,6 +79,7 @@ timeout 120 qemu-system-x86_64 -machine q35,smm=on -cpu max -m 1024 \
 
 cat guest.log
 grep -q hash-protected guest.log
+grep -q verification-passed guest.log
 grep -q 'SecureBoot enabled' guest.log
 grep -q 'Guest1' guest.log
 grep -q 'Guest2' guest.log
