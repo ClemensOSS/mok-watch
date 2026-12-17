@@ -9,17 +9,19 @@ it for enrollment and reboot once. Confirm the request locally in MokManager.
 Install the runtime package from the Debian workflow artifact.
 
 ```sh
-sudo apt install ./mok-watch_0.1.3_amd64.deb
+sudo apt install ./mok-watch_0.1.4_amd64.deb
 mok-watch
 ```
 
-1. Open **Add certificate**. Choose **DKMS signing certificate** for `/var/lib/dkms/mok.pub` or **Browse for a certificate file…** for another DER or PEM public certificate. Both options add a certificate to the monitoring list. Verify its SHA-256 fingerprint before trusting it. Never select a private key.
+The **Status** tab shows system state, saved recovery settings, the last check and certificate status. In **Settings**, choose **System**, **Light** or **Dark** under **Appearance**. Apply saves the theme for your user account. Changing only the theme requires no administrator authentication.
+
+1. In **Settings**, open **Add certificate**. Choose **DKMS signing certificate** for `/var/lib/dkms/mok.pub` or **Browse for a certificate file…** for another DER or PEM public certificate. Both options add a certificate to the monitoring list. Verify its SHA-256 fingerprint before trusting it. Never select a private key.
 2. Select **Monitor certificate enrollment at startup**. For monitoring alone, leave automatic requests off.
 3. For automatic recovery, enable enrollment requests and choose a dedicated password of 8 to 16 ASCII letters or digits. Remember the preboot keyboard layout. Never reuse a login password.
 4. Optionally select automatic reboot. Start with one attempt. **Apply** authenticates through Polkit and enables or disables the installed systemd unit.
-5. After applying settings, **Check now** records the current state without importing or rebooting. **Enroll missing** explicitly requests enrollment for all enabled missing keys without rebooting. Both operate on the saved configuration.
+5. After applying settings, return to **Status**. **Check now** records the current state without importing or rebooting. **Enroll missing** explicitly requests enrollment for all enabled missing keys without rebooting. Both operate on the saved configuration.
 
-Hover over an information button or activate it with the keyboard for help. Green checks in the header show the current system state. **Test password** compares a masked entry with the saved MOK password after administrator authentication. It ignores unsaved changes and leaves enrollment requests and retry counts untouched.
+Hover over an information button or activate it with the keyboard for help. Green checks in **Status** show the current system state. **Test password** compares a masked entry with the saved MOK password after administrator authentication. It ignores unsaved changes and leaves enrollment requests and retry counts untouched.
 
 After a request, choose **Enroll MOK → Continue → Yes** in MokManager and enter the dedicated password.
 Check the listed certificates before confirming. Remove unneeded entries from monitoring before intentionally deleting a MOK.
@@ -47,7 +49,7 @@ cmake -S . -B build
 cmake --build build -j4
 ctest --test-dir build --output-on-failure
 dpkg-buildpackage -S -us -uc
-sbuild --chroot-mode=unshare --dist=trixie ../mok-watch_0.1.3.dsc
+sbuild --chroot-mode=unshare --dist=trixie ../mok-watch_0.1.4.dsc
 ```
 
 The last command needs an existing trixie sbuild chroot.

@@ -1,3 +1,10 @@
+mok-watch (0.1.4) unstable; urgency=medium
+
+  * Separate system status and saved recovery settings from editing.
+  * Add system, light and dark themes with per-user preferences.
+
+ -- ClemensOSS <ClemensOSS@users.noreply.github.com>  Thu, 17 Dec 2026 14:46:00 +0100
+
 mok-watch (0.1.3) unstable; urgency=medium
 
   * Combine certificate sources in one menu and flag existing DKMS keys.

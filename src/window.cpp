@@ -28,9 +28,45 @@ static QString details(const Key& key)
 		"SHA-256", key.id().left(32) + "\n" + key.id().mid(32)}.join("\n");
 }
 
+static QPalette themePalette(const QString& theme, const QPalette& desktop)
+{
+	if (theme == "System")
+		return desktop;
+	bool dark = theme == "Dark";
+	QPalette palette;
+	auto color = [&](QPalette::ColorRole role, const char* night, const char* day)
+	{
+		palette.setColor(role, QColor(dark ? night : day));
+	};
+	color(QPalette::Window, "#23262c", "#f3f5f8");
+	color(QPalette::Button, "#343942", "#eef1f5");
+	color(QPalette::Base, "#191c21", "#ffffff");
+	color(QPalette::AlternateBase, "#242830", "#f3f6fa");
+	color(QPalette::ToolTipBase, "#343942", "#ffffff");
+	color(QPalette::PlaceholderText, "#a9b2c2", "#596577");
+	color(QPalette::Link, "#81b8ff", "#175eaa");
+	color(QPalette::Highlight, "#245ea5", "#2064b1");
+	color(QPalette::Accent, "#69a8fc", "#2064b1");
+	color(QPalette::HighlightedText, "#ffffff", "#ffffff");
+	color(QPalette::Light, "#4b5360", "#ffffff");
+	color(QPalette::Midlight, "#3d434e", "#eef0f4");
+	color(QPalette::Mid, "#414854", "#c5ccd6");
+	color(QPalette::Dark, "#14171c", "#adb5c2");
+	color(QPalette::Shadow, "#0b0d10", "#7c8897");
+	for (auto role : {QPalette::Text, QPalette::WindowText, QPalette::ButtonText, QPalette::ToolTipText})
+	{
+		color(role, "#edf0f5", "#182334");
+		palette.setColor(QPalette::Disabled, role, QColor(dark ? "#939eae" : "#6b7480"));
+	}
+	return palette;
+}
+
 class Window : public QDialog
 {
 	Settings _settings;
+	QComboBox* _theme = new QComboBox;
+	QSettings _preferences{"ClemensOSS", "MOK Watch"};
+	QPushButton* _apply = nullptr;
 	QTableWidget* _certificates = new QTableWidget;
 	QLabel* _policy = new QLabel;
 	QLabel* _attemptSummary = new QLabel;
@@ -89,11 +125,6 @@ class Window : public QDialog
 		auto font = info->font();
 		font.setPixelSize(info->fontMetrics().height() + 2);
 		info->setFont(font);
-		auto colors = info->palette();
-		colors.setColor(QPalette::ButtonText, colors.color(QPalette::Link));
-		info->setPalette(colors);
-		info->setAutoRaise(true);
-		info->setFocusPolicy(Qt::StrongFocus);
 		info->setAccessibleName("Help for " + name);
 		info->setAccessibleDescription(explanation);
 		info->setToolTip("<p>" + explanation.toHtmlEscaped() + "</p>");
@@ -161,6 +192,11 @@ class Window : public QDialog
 		}
 	}
 
+	bool themeChanged() const
+	{
+		return _theme->currentText() != _preferences.value("theme", "System").toString();
+	}
+
 	void updateRequests()
 	{
 		bool selected = std::any_of(_settings.keys.cbegin(), _settings.keys.cend(), [](const Key& key) { return key.enabled; });
@@ -177,6 +213,8 @@ class Window : public QDialog
 			_guidance->setText("To request enrollment, set a MOK password and click Apply.");
 		_guidance->setVisible(!ready || !_passwordSet);
 		_savedNotice->setVisible(changed());
+		if (_apply)
+			_apply->setEnabled(changed() || themeChanged() || (selected && !QFileInfo::exists(databasePath)));
 	}
 
 	void showConfiguration()
@@ -355,6 +393,19 @@ class Window : public QDialog
 
 	void apply()
 	{
+		if (changed() || (!themeChanged() && !_settings.keys.isEmpty() && !QFileInfo::exists(databasePath)))
+			saveConfiguration();
+		if (themeChanged())
+		{
+			_preferences.setValue("theme", _theme->currentText());
+			_preferences.sync();
+			require(_preferences.status() == QSettings::NoError, "Cannot save appearance preferences");
+		}
+		updateRequests();
+	}
+
+	void saveConfiguration()
+	{
 		require(_password->text() == _confirm->text(), "Passwords differ");
 		require(_password->text().isEmpty() || QRegularExpression("^[a-zA-Z0-9]{8,16}\\z").match(_password->text()).hasMatch(),
 			"Use 8 to 16 ASCII letters or digits for the MOK password");
@@ -446,6 +497,7 @@ public:
 		auto row = new QHBoxLayout;
 		panel->addLayout(row);
 		auto addCertificate = new QPushButton("Add certificate");
+		addCertificate->setMinimumWidth(addCertificate->sizeHint().width() + 24);
 		addCertificate->setAutoDefault(false);
 		auto sources = new QMenu(addCertificate);
 		addCertificate->setMenu(sources);
@@ -560,6 +612,15 @@ public:
 				field->setDisabled(clear);
 			}
 		});
+		auto appearance = new QHBoxLayout;
+		panel->addLayout(appearance);
+		appearance->addWidget(new QLabel("Appearance"));
+		_theme->addItems({"System", "Light", "Dark"});
+		_theme->setCurrentText(_preferences.value("theme", "System").toString());
+		_theme->setAccessibleName("Appearance");
+		_theme->setToolTip("Use the desktop theme or choose a light or dark palette for MOK Watch.");
+		appearance->addWidget(_theme);
+		appearance->addStretch();
 		auto log = new QWidget;
 		tabs->addTab(log, "History");
 		auto logLayout = new QVBoxLayout(log);
@@ -572,10 +633,10 @@ public:
 		layout->addLayout(controls);
 		button(controls, "Refresh", [this] { refresh(); })->setToolTip("Update the display without writing to History.");
 		controls->addStretch();
-		button(controls, "Apply", [this] { apply(); });
+		_apply = button(controls, "Apply", [this] { apply(); });
 		button(controls, "OK", [this]
 		{
-			if (changed())
+			if (_apply->isEnabled())
 				apply();
 			accept();
 		});
@@ -590,6 +651,20 @@ public:
 				guard([this] { refresh(); });
 		});
 		connect(_limit, &QSpinBox::valueChanged, this, &Window::updateRequests);
+		auto setTheme = [this, desktop = QApplication::palette()]
+		{
+			auto palette = themePalette(_theme->currentText(), desktop);
+			QApplication::setPalette(palette);
+			palette.setColor(QPalette::ButtonText, palette.color(QPalette::Link));
+			for (auto* info : findChildren<QToolButton*>())
+			{
+				if (info->text() == "ⓘ")
+					info->setPalette(palette);
+			}
+			updateRequests();
+		};
+		connect(_theme, &QComboBox::currentIndexChanged, this, setTheme);
+		setTheme();
 		load();
 	}
 };
@@ -608,6 +683,20 @@ int main(int argc, char** argv)
 				if (info->text() == "ⓘ" && (info->accessibleName().isEmpty() || info->toolTip().isEmpty()))
 					return 1;
 			}
+			auto tabs = window.findChild<QTabWidget*>();
+			auto theme = window.findChild<QComboBox*>();
+			if (!tabs || tabs->count() != 3 || tabs->tabText(0) != "Status" || tabs->tabText(1) != "Settings" || !theme)
+				return 1;
+			auto initial = theme->currentText();
+			theme->setCurrentText("Dark");
+			application.processEvents();
+			if (window.palette().color(QPalette::Window).lightness() >= 128)
+				return 1;
+			theme->setCurrentText("Light");
+			application.processEvents();
+			if (window.palette().color(QPalette::Window).lightness() < 128)
+				return 1;
+			theme->setCurrentText(initial);
 			if (!QFileInfo::exists(configPath) && !window.firstLaunchReady())
 				return 1;
 			QTimer::singleShot(50, &application, &QCoreApplication::quit);
