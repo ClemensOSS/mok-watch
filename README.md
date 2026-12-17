@@ -4,9 +4,19 @@ MOK Watch checks selected Machine Owner Key (MOK) certificates when Debian boots
 If a firmware update clears a certificate, the optional recovery service can queue
 it for enrollment and reboot once. Confirm the request locally in MokManager.
 
+[Download the latest release](https://github.com/ClemensOSS/mok-watch/releases/latest) · [Setup](#setup-on-debian-13) · [Recovery and trust](#recovery-and-trust)
+
+![Status in dark mode showing Secure Boot, recovery settings and two enrolled certificates](docs/screenshots/status.png)
+
+| Settings | History |
+| --- | --- |
+| [![Settings in light mode with certificate selection, recovery controls and password verification](docs/screenshots/settings.png)](docs/screenshots/settings.png) | [![History of a firmware update and the resulting enrollment requests and confirmations](docs/screenshots/history.png)](docs/screenshots/history.png) |
+
+*Screenshots use demo certificates and sample enrollment history. Select an image to enlarge it.*
+
 ## Setup on Debian 13
 
-Install the runtime package from the Debian workflow artifact.
+Download the amd64 `.deb` from [GitHub Releases](https://github.com/ClemensOSS/mok-watch/releases/latest). From the download directory, run
 
 ```sh
 sudo apt install ./mok-watch_0.1.5_amd64.deb
