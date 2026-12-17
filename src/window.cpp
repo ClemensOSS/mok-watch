@@ -44,7 +44,11 @@ class Window : public QDialog
 	QLabel* _status = new QLabel;
 	QLineEdit* _password = new QLineEdit;
 	QLineEdit* _confirm = new QLineEdit;
-	QByteArray _saved;
+	QJsonObject _saved;
+	QLabel* _guidance = new QLabel;
+	QPushButton* _check;
+	QPushButton* _enroll;
+	bool _passwordSet = false;
 
 	void guard(std::function<void()> action)
 	{
@@ -60,12 +64,13 @@ class Window : public QDialog
 		}
 	}
 
-	void button(QBoxLayout* row, const QString& text, std::function<void()> action)
+	QPushButton* button(QBoxLayout* row, const QString& text, std::function<void()> action)
 	{
 		auto control = new QPushButton(text);
 		control->setAutoDefault(false);
 		row->addWidget(control);
 		connect(control, &QPushButton::clicked, this, [this, action] { guard(action); });
+		return control;
 	}
 
 	static void setupTable(QTableWidget* table, const QStringList& headers)
@@ -112,6 +117,23 @@ class Window : public QDialog
 		}
 	}
 
+	void updateRequests()
+	{
+		bool selected = std::any_of(_settings.keys.cbegin(), _settings.keys.cend(), [](const Key& key) { return key.enabled; });
+		bool ready = selected && QFileInfo::exists(configPath) && QFileInfo::exists(databasePath) && !changed();
+		_check->setEnabled(ready);
+		_enroll->setEnabled(ready && _passwordSet);
+		if (_settings.keys.isEmpty())
+			_guidance->setText("Choose Add DKMS or Add…, verify the certificate, then click Apply.");
+		else if (!selected)
+			_guidance->setText("Select a certificate to check.");
+		else if (!ready)
+			_guidance->setText("Click Apply before checking or enrolling certificates. Refresh previews their current status.");
+		else if (!_passwordSet)
+			_guidance->setText("To request enrollment, set a MOK password and click Apply.");
+		_guidance->setVisible(!ready || !_passwordSet);
+	}
+
 	void refresh()
 	{
 		QString boot = "Unknown";
@@ -125,6 +147,7 @@ class Window : public QDialog
 		}
 		auto unit = QFileInfo("/etc/systemd/system/multi-user.target.wants/mok-watch.service");
 		_status->setText("Secure Boot    " + boot + "          Boot monitoring    " + (unit.exists() ? "Enabled" : "Disabled"));
+		updateRequests();
 		showHistory();
 		QSignalBlocker blocker(_keys);
 		_keys->setRowCount(0);
@@ -212,13 +235,14 @@ class Window : public QDialog
 		dialog.exec();
 	}
 
-	QByteArray current()
+	QJsonObject current() const
 	{
-		_settings.monitor = _monitor->isChecked();
-		_settings.automatic = _monitor->isChecked() && _automatic->isChecked();
-		_settings.reboot = _settings.automatic && _reboot->isChecked();
-		_settings.limit = _limit->value();
-		return QJsonDocument(_settings.json()).toJson();
+		auto settings = _settings;
+		settings.monitor = _monitor->isChecked();
+		settings.automatic = settings.monitor && _automatic->isChecked();
+		settings.reboot = settings.automatic && _reboot->isChecked();
+		settings.limit = _limit->value();
+		return settings.json();
 	}
 
 	bool changed()
@@ -228,11 +252,10 @@ class Window : public QDialog
 
 	void apply()
 	{
-		current();
 		require(_password->text() == _confirm->text(), "Passwords differ");
 		require(_password->text().isEmpty() || QRegularExpression("^[a-zA-Z0-9]{8,16}\\z").match(_password->text()).hasMatch(),
 			"Use 8 to 16 ASCII letters or digits for the MOK password");
-		auto data = _settings.json();
+		auto data = current();
 		data["password"] = _password->text();
 		data["clear"] = _clear->isChecked();
 		data["reset"] = _reset->isChecked();
@@ -242,7 +265,9 @@ class Window : public QDialog
 
 	void request(const QString& mode)
 	{
-		require(!changed(), "Apply configuration changes first");
+		updateRequests();
+		if (!(mode == "--enroll" ? _enroll : _check)->isEnabled())
+			return;
 		if (mode == "--enroll" && QMessageBox::question(this, "Request enrollment",
 			"Queue all missing selected certificates? Confirm in MokManager on your next reboot.",
 			QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
@@ -268,12 +293,18 @@ class Window : public QDialog
 		_clear->setChecked(false);
 		_password->clear();
 		_confirm->clear();
-		_password->setPlaceholderText(json["passwordSet"].toBool() ? "Configured · leave blank to keep" : "8–16 ASCII letters or digits");
+		_passwordSet = json["passwordSet"].toBool();
+		_password->setPlaceholderText(_passwordSet ? "Configured · leave blank to keep" : "8–16 ASCII letters or digits");
 		_saved = current();
 		refresh();
 	}
 
 public:
+	bool firstLaunchReady() const
+	{
+		return !_check->isEnabled() && !_enroll->isEnabled() && !_guidance->isHidden();
+	}
+
 	Window()
 	{
 		setWindowTitle("MOK Watch");
@@ -304,8 +335,9 @@ public:
 		});
 		button(row, "Properties", [this] { properties(); });
 		row->addStretch();
-		button(row, "Check now", [this] { request("--check"); });
-		button(row, "Enroll missing…", [this] { request("--enroll"); });
+		_check = button(row, "Check now", [this] { request("--check"); });
+		_enroll = button(row, "Enroll missing…", [this] { request("--enroll"); });
+		panel->addWidget(_guidance);
 		auto group = new QGroupBox("Boot recovery");
 		panel->addWidget(group);
 		auto grid = new QGridLayout(group);
@@ -366,6 +398,11 @@ public:
 			accept();
 		});
 		button(controls, "Cancel", [this] { reject(); });
+		for (auto* toggle : {_monitor, _automatic, _reboot, _reset, _clear})
+			connect(toggle, &QCheckBox::toggled, this, &Window::updateRequests);
+		for (auto* field : {_password, _confirm})
+			connect(field, &QLineEdit::textChanged, this, &Window::updateRequests);
+		connect(_limit, &QSpinBox::valueChanged, this, &Window::updateRequests);
 		load();
 	}
 };
@@ -378,7 +415,11 @@ int main(int argc, char** argv)
 		Window window;
 		window.show();
 		if (application.arguments().contains("--smoke-test"))
+		{
+			if (!QFileInfo::exists(configPath) && !window.firstLaunchReady())
+				return 1;
 			QTimer::singleShot(50, &application, &QCoreApplication::quit);
+		}
 		return application.exec();
 	}
 	catch (const std::exception& error)

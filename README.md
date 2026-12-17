@@ -9,7 +9,7 @@ it for enrollment and reboot once. Confirm the request locally in MokManager.
 Install the runtime package from the Debian workflow artifact.
 
 ```sh
-sudo apt install ./mok-watch_0.1.0_amd64.deb
+sudo apt install ./mok-watch_0.1.1_amd64.deb
 mok-watch
 ```
 
@@ -17,7 +17,7 @@ mok-watch
 2. Select **Check selected certificates before login**. For monitoring alone, leave automatic requests off.
 3. For automatic recovery, enable enrollment requests and choose a dedicated password of 8 to 16 ASCII letters or digits. Remember the preboot keyboard layout. Never reuse a login password.
 4. Optionally select automatic reboot. Start with one attempt. **Apply** authenticates through Polkit and enables or disables the installed systemd unit.
-5. **Check now** records the current state without importing or rebooting. **Enroll missing** explicitly requests enrollment for all enabled missing keys without rebooting. Both operate on the saved configuration.
+5. After applying settings, **Check now** records the current state without importing or rebooting. **Enroll missing** explicitly requests enrollment for all enabled missing keys without rebooting. Both operate on the saved configuration.
 
 After a request, choose **Enroll MOK → Continue → Yes** in MokManager and enter the dedicated password.
 Check the listed certificates before confirming. Remove unneeded entries from monitoring before intentionally deleting a MOK.
@@ -45,7 +45,7 @@ cmake -S . -B build
 cmake --build build -j4
 ctest --test-dir build --output-on-failure
 dpkg-buildpackage -S -us -uc
-sbuild --chroot-mode=unshare --dist=trixie ../mok-watch_0.1.0.dsc
+sbuild --chroot-mode=unshare --dist=trixie ../mok-watch_0.1.1.dsc
 ```
 
 The last command needs an existing trixie sbuild chroot.

@@ -19,15 +19,20 @@ QByteArray run(const QString& program, const QStringList& arguments, const QByte
 {
 	QProcess process;
 	auto environment = QProcessEnvironment::systemEnvironment();
-	environment.insert("LC_ALL", "C");
+	environment.insert("LC_ALL", "C.UTF-8");
 	process.setProcessEnvironment(environment);
 	process.start(program, arguments);
 	require(process.waitForStarted(), "Cannot start " + program);
 	process.write(input);
 	process.closeWriteChannel();
 	require(process.waitForFinished(30000), program + " timed out");
-	require(process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0,
-		program + " failed. " + QString::fromUtf8(process.readAllStandardError()).trimmed());
+	if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
+	{
+		auto detail = QString::fromUtf8(process.readAllStandardError()).trimmed();
+		if (program == "/usr/bin/pkexec" && !detail.isEmpty())
+			throw std::runtime_error(detail.toStdString());
+		throw std::runtime_error((program + " failed. " + detail).toStdString());
+	}
 	return process.readAllStandardOutput().trimmed();
 }
 

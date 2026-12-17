@@ -1,3 +1,10 @@
+mok-watch (0.1.1) unstable; urgency=medium
+
+  * Guide first-time setup before privileged checks and enrollment.
+  * Use a UTF-8 locale for helper processes.
+
+ -- ClemensOSS <ClemensOSS@users.noreply.github.com>  Thu, 17 Dec 2026 14:23:00 +0100
+
 mok-watch (0.1.0) unstable; urgency=medium
 
   * Initial release with certificate monitoring and enrollment history.
