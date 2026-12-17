@@ -8,6 +8,7 @@ static QString localTime(const QVariant& time)
 
 static Key fromFile(const QString& path)
 {
+	require(QFileInfo(path).isFile(), "Select a regular certificate file");
 	auto bytes = readFile(path);
 	if (bytes.startsWith("-----BEGIN CERTIFICATE-----"))
 	{
@@ -198,10 +199,11 @@ class Window : public QDialog
 		if (QFileInfo::exists(databasePath))
 		{
 			History history(databasePath, false);
-			auto result = history.query("SELECT min(time),max(time),sum(event='Enrollment confirmed'),sum(event='Request failed') "
+			auto result = history.query("SELECT min(time),max(time) FILTER (WHERE event IN ('Missing','Enrolled','Previously enrolled','Enrollment confirmed')), "
+				"sum(event='Enrollment confirmed'),sum(event='Request failed') "
 				"FROM events WHERE fingerprint=?", {key.id()});
 			if (result.next() && !result.value(0).isNull())
-				text += QString("\n\nFirst observed    %1\nLast activity    %2\nConfirmed enrollments    %3\nFailed requests    %4")
+				text += QString("\n\nFirst observed    %1\nLast checked    %2\nConfirmed enrollments    %3\nFailed requests    %4")
 					.arg(localTime(result.value(0)), localTime(result.value(1)), result.value(2).toString(), result.value(3).toString());
 		}
 		QMessageBox dialog(QMessageBox::Information, "Certificate", text, QMessageBox::Ok, this);
@@ -213,8 +215,8 @@ class Window : public QDialog
 	QByteArray current()
 	{
 		_settings.monitor = _monitor->isChecked();
-		_settings.automatic = _automatic->isChecked();
-		_settings.reboot = _reboot->isChecked();
+		_settings.automatic = _monitor->isChecked() && _automatic->isChecked();
+		_settings.reboot = _settings.automatic && _reboot->isChecked();
 		_settings.limit = _limit->value();
 		return QJsonDocument(_settings.json()).toJson();
 	}
@@ -228,6 +230,8 @@ class Window : public QDialog
 	{
 		current();
 		require(_password->text() == _confirm->text(), "Passwords differ");
+		require(_password->text().isEmpty() || QRegularExpression("^[a-zA-Z0-9]{8,16}\\z").match(_password->text()).hasMatch(),
+			"Use 8 to 16 ASCII letters or digits for the MOK password");
 		auto data = _settings.json();
 		data["password"] = _password->text();
 		data["clear"] = _clear->isChecked();
@@ -308,6 +312,16 @@ public:
 		grid->addWidget(_monitor, 0, 0);
 		grid->addWidget(_automatic, 1, 0);
 		grid->addWidget(_reboot, 2, 0);
+		auto updateControls = [this]
+		{
+			_automatic->setEnabled(_monitor->isChecked());
+			bool recovery = _monitor->isChecked() && _automatic->isChecked();
+			_reboot->setEnabled(recovery);
+			_limit->setEnabled(recovery);
+		};
+		connect(_monitor, &QCheckBox::toggled, this, updateControls);
+		connect(_automatic, &QCheckBox::toggled, this, updateControls);
+		updateControls();
 		_limit->setRange(1, 5);
 		_limit->setPrefix("Maximum attempts    ");
 		grid->addWidget(_limit, 0, 1);

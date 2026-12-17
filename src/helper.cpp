@@ -95,6 +95,7 @@ static void check(History& history, const QString& mode)
 	if (!secureBoot())
 	{
 		history.record("Secure Boot disabled");
+		QTextStream(stdout) << "Secure Boot disabled" << Qt::endl;
 		return;
 	}
 	QList<Key> missing;
@@ -103,8 +104,11 @@ static void check(History& history, const QString& mode)
 	{
 		if (!key.enabled)
 			continue;
-		bool present = key.status() == "Enrolled";
+		auto status = key.status();
+		bool present = status == "Enrolled";
 		history.observe(key, present);
+		if (status == "Pending")
+			history.record("Pending confirmation", key);
 		if (!present)
 			missing.append(key);
 		++checked;
@@ -112,6 +116,7 @@ static void check(History& history, const QString& mode)
 	if (!checked)
 	{
 		history.record("No certificates selected");
+		QTextStream(stdout) << "No certificates selected" << Qt::endl;
 		return;
 	}
 	int attempts = history.attempts();
@@ -149,6 +154,7 @@ int main(int argc, char** argv)
 {
 	QCoreApplication app(argc, argv);
 	umask(0022);
+	QFile lock("/var/lib/mok-watch/lock");
 	std::unique_ptr<History> history;
 	try
 	{
@@ -157,7 +163,6 @@ int main(int argc, char** argv)
 		require(mode == "--save" || mode == "--check" || mode == "--enroll" ||
 			(mode == "--boot" && getppid() == 1 && qEnvironmentVariableIsSet("INVOCATION_ID")), "Invalid operation");
 		require(QDir().mkpath("/var/lib/mok-watch") && QDir().mkpath("/etc/mok-watch"), "Cannot create settings directories");
-		QFile lock("/var/lib/mok-watch/lock");
 		require(lock.open(QIODevice::ReadWrite) && flock(lock.handle(), LOCK_EX | LOCK_NB) == 0, "Another check is running");
 		history = std::make_unique<History>(databasePath, true, mode == "--save");
 		if (mode == "--save")
@@ -169,6 +174,17 @@ int main(int argc, char** argv)
 	catch (const std::exception& error)
 	{
 		qCritical().noquote() << error.what();
+		if (history)
+		{
+			try
+			{
+				history->record("Operation failed. See the system journal for details.");
+			}
+			catch (const std::exception& storageError)
+			{
+				qCritical().noquote() << storageError.what();
+			}
+		}
 		return 1;
 	}
 }
