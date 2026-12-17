@@ -31,6 +31,11 @@ static QString details(const Key& key)
 class Window : public QDialog
 {
 	Settings _settings;
+	QTableWidget* _certificates = new QTableWidget;
+	QLabel* _policy = new QLabel;
+	QLabel* _attemptSummary = new QLabel;
+	QLabel* _lastCheck = new QLabel;
+	QLabel* _savedNotice = new QLabel;
 	QTableWidget* _keys = new QTableWidget;
 	QTableWidget* _events = new QTableWidget;
 	QLineEdit* _filter = new QLineEdit;
@@ -40,6 +45,7 @@ class Window : public QDialog
 	QCheckBox* _reset = new QCheckBox("Reset attempts on Apply");
 	QCheckBox* _clear = new QCheckBox("Clear password");
 	QSpinBox* _limit = new QSpinBox;
+	int _count = 0;
 	QLabel* _attempts = new QLabel;
 	QLabel* _bootStatus = new QLabel;
 	QLabel* _monitorStatus = new QLabel;
@@ -125,11 +131,13 @@ class Window : public QDialog
 	void showHistory()
 	{
 		_events->setRowCount(0);
+		_count = 0;
 		_attempts->setText("No history yet");
 		if (!QFileInfo::exists(databasePath))
 			return;
 		History history(databasePath, false);
-		_attempts->setText(QString("Attempts used     %1").arg(history.attempts()));
+		_count = history.attempts();
+		_attempts->setText(QString("Attempts used     %1").arg(_count));
 		auto events = history.query("SELECT time,name,event,hardware,fingerprint FROM events ORDER BY rowid DESC");
 		while (events.next())
 		{
@@ -164,10 +172,62 @@ class Window : public QDialog
 		else if (!selected)
 			_guidance->setText("Select a certificate to check.");
 		else if (!ready)
-			_guidance->setText("Click Apply before checking or enrolling certificates. Refresh previews their current status.");
+			_guidance->setText("Click Apply before checking or enrolling certificates. Status shows only saved certificates.");
 		else if (!_passwordSet)
 			_guidance->setText("To request enrollment, set a MOK password and click Apply.");
 		_guidance->setVisible(!ready || !_passwordSet);
+		_savedNotice->setVisible(changed());
+	}
+
+	void showConfiguration()
+	{
+		bool configured = QFileInfo::exists(configPath);
+		auto saved = configured ? Settings::parse(QJsonDocument::fromJson(readFile(configPath)).object()) : Settings{};
+		auto onOff = [](bool enabled) { return enabled ? "On" : "Off"; };
+		_policy->setText(configured ? QString("Startup checks    %1       •       Automatic enrollment    %2       •       Automatic reboot    %3")
+			.arg(onOff(saved.monitor), onOff(saved.automatic), onOff(saved.reboot)) : "No saved configuration. Add a certificate in Settings and click Apply.");
+		_attemptSummary->setText(configured ? QString("Automatic attempts    %1 of %2 used").arg(_count).arg(saved.limit) : QString());
+		_lastCheck->setText("Last check    No checks recorded");
+		_certificates->setRowCount(0);
+		int latest = _events->rowCount();
+		for (const Key& key : std::as_const(saved.keys))
+		{
+			int row = _certificates->rowCount();
+			_certificates->insertRow(row);
+			auto name = new QTableWidgetItem(key.name());
+			name->setToolTip(key.id());
+			_certificates->setItem(row, 0, name);
+			auto state = new QTableWidgetItem;
+			try
+			{
+				state->setText(key.status());
+			}
+			catch (const std::exception& error)
+			{
+				state->setText("Unknown");
+				state->setToolTip(error.what());
+			}
+			_certificates->setItem(row, 1, state);
+			QString date = "Unknown";
+			for (int i = 0; i < _events->rowCount(); ++i)
+			{
+				if (_events->item(i, 4)->text() != key.id())
+					continue;
+				auto event = _events->item(i, 2)->text();
+				if (event == "Previously enrolled" || event == "Enrolled" || event == "Missing" || event == "Enrollment confirmed")
+					latest = std::min(latest, i);
+				if (event == "Enrollment confirmed")
+				{
+					date = _events->item(i, 0)->text();
+					break;
+				}
+			}
+			_certificates->setItem(row, 2, new QTableWidgetItem(date));
+			_certificates->setItem(row, 3, new QTableWidgetItem(key.source));
+		}
+		if (latest < _events->rowCount())
+			_lastCheck->setText("Last check    " + _events->item(latest, 0)->text());
+		_certificates->resizeColumnsToContents();
 	}
 
 	void refresh()
@@ -194,6 +254,7 @@ class Window : public QDialog
 		_clear->setEnabled(_passwordSet);
 		updateRequests();
 		showHistory();
+		showConfiguration();
 		QSignalBlocker blocker(_keys);
 		_keys->setRowCount(0);
 		for (const Key& key : std::as_const(_settings.keys))
@@ -204,27 +265,7 @@ class Window : public QDialog
 			name->setCheckState(key.enabled ? Qt::Checked : Qt::Unchecked);
 			name->setToolTip(key.id());
 			_keys->setItem(row, 0, name);
-			auto state = new QTableWidgetItem;
-			try
-			{
-				state->setText(key.status());
-			}
-			catch (const std::exception& error)
-			{
-				state->setText("Unknown");
-				state->setToolTip(error.what());
-			}
-			_keys->setItem(row, 1, state);
-			QString date = "Unknown";
-			for (int i = 0; i < _events->rowCount(); ++i)
-			{
-				if (_events->item(i, 4)->text() == key.id() && _events->item(i, 2)->text() == "Enrollment confirmed")
-				{
-					date = _events->item(i, 0)->text();
-					break;
-				}
-			}
-			_keys->setItem(row, 2, new QTableWidgetItem(date));
+			_keys->setItem(row, 1, new QTableWidgetItem(key.id().left(16) + "…"));
 			QString source = key.source;
 			try
 			{
@@ -235,7 +276,7 @@ class Window : public QDialog
 			{
 				source.prepend("Unavailable · ");
 			}
-			_keys->setItem(row, 3, new QTableWidgetItem(source));
+			_keys->setItem(row, 2, new QTableWidgetItem(source));
 		}
 		_keys->resizeColumnsToContents();
 	}
@@ -370,19 +411,32 @@ public:
 		setWindowTitle("MOK Watch");
 		resize(820, 530);
 		auto layout = new QVBoxLayout(this);
+		auto tabs = new QTabWidget;
+		layout->addWidget(tabs);
+		auto overview = new QWidget;
+		tabs->addTab(overview, "Status");
+		auto summary = new QVBoxLayout(overview);
 		auto header = new QHBoxLayout;
-		layout->addLayout(header);
+		summary->addLayout(header);
 		header->addWidget(_bootStatus);
 		header->addStretch();
 		header->addWidget(_monitorStatus);
 		header->addStretch();
 		header->addWidget(_passwordStatus);
-		auto tabs = new QTabWidget;
-		layout->addWidget(tabs);
+		auto configuration = new QGroupBox("Current configuration");
+		summary->addWidget(configuration);
+		auto fields = new QGridLayout(configuration);
+		fields->addWidget(_policy, 0, 0, 1, 2);
+		fields->addWidget(_attemptSummary, 1, 0);
+		fields->addWidget(_lastCheck, 1, 1);
+		_savedNotice->setText("Unsaved changes in Settings are not shown here.");
+		summary->addWidget(_savedNotice);
+		setupTable(_certificates, {"Saved certificate", "Status", "Last confirmed enrollment", "Original file"});
+		summary->addWidget(_certificates);
 		auto page = new QWidget;
-		tabs->addTab(page, "Certificates");
+		tabs->addTab(page, "Settings");
 		auto panel = new QVBoxLayout(page);
-		setupTable(_keys, {"Monitor / certificate", "Status", "Last confirmed enrollment", "Original file"});
+		setupTable(_keys, {"Monitor / certificate", "SHA-256 prefix", "Original file"});
 		panel->addWidget(_keys);
 		connect(_keys, &QTableWidget::itemChanged, this, [this](QTableWidgetItem* item)
 		{
@@ -433,11 +487,14 @@ public:
 		});
 		button(row, "Properties", [this] { properties(); });
 		row->addStretch();
-		_check = button(row, "Check now", [this] { request("--check"); });
-		_enroll = button(row, "Enroll missing…", [this] { request("--enroll"); });
+		auto actions = new QHBoxLayout;
+		summary->addLayout(actions);
+		actions->addStretch();
+		_check = button(actions, "Check now", [this] { request("--check"); });
+		_enroll = button(actions, "Enroll missing…", [this] { request("--enroll"); });
 		_check->setToolTip("Check saved certificates and record the results in History. No enrollment or reboot.");
 		_enroll->setToolTip("Queue missing selected certificates now. Reboot manually to confirm them in MokManager.");
-		row->addWidget(help(_check, "manual checks",
+		actions->addWidget(help(_check, "manual checks",
 			"Check now records enrollment status in History. Refresh only updates the display. "
 			"Enroll missing queues a request for your next reboot. Neither action reboots the computer."));
 		panel->addWidget(_guidance);
@@ -527,6 +584,11 @@ public:
 			connect(toggle, &QCheckBox::toggled, this, &Window::updateRequests);
 		for (auto* field : {_password, _confirm})
 			connect(field, &QLineEdit::textChanged, this, &Window::updateRequests);
+		connect(tabs, &QTabWidget::currentChanged, this, [this](int index)
+		{
+			if (index == 0)
+				guard([this] { refresh(); });
+		});
 		connect(_limit, &QSpinBox::valueChanged, this, &Window::updateRequests);
 		load();
 	}
