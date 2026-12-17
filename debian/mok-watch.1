@@ -1,0 +1,17 @@
+.TH MOK-WATCH 1 "December 2026" "MOK Watch 0.1.0"
+.SH NAME
+mok-watch \- monitor Secure Boot Machine Owner Keys
+.SH SYNOPSIS
+.B mok-watch
+.SH DESCRIPTION
+Select public certificates to check during system startup.
+Apply configuration changes with administrator authentication.
+Automatic recovery queues missing certificates for interactive
+confirmation in MokManager.
+.SH FILES
+.I /etc/mok-watch/config.json
+stores approved certificates and recovery settings.
+.I /var/lib/mok-watch/history.sqlite
+stores the retry counter and enrollment history.
+.SH SEE ALSO
+.BR mokutil (1)

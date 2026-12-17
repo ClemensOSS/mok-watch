@@ -1,0 +1,18 @@
+Source: mok-watch
+Section: admin
+Priority: optional
+Maintainer: ClemensOSS <ClemensOSS@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13), cmake, qt6-base-dev, libqt6sql6-sqlite <!nocheck>
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+Homepage: https://github.com/ClemensOSS/mok-watch
+Vcs-Git: https://github.com/ClemensOSS/mok-watch.git
+Vcs-Browser: https://github.com/ClemensOSS/mok-watch
+
+Package: mok-watch
+Architecture: any
+Depends: ${misc:Depends}, ${shlibs:Depends}, libqt6sql6-sqlite, mokutil (>= 0.7.2), openssl, pkexec, polkitd, systemd
+Description: monitor Secure Boot Machine Owner Keys and request re-enrollment
+ Select trusted public certificates in a Qt desktop application and
+ inspect their enrollment history. An optional boot service queues
+ missing keys for confirmation in MokManager with a bounded retry count.
