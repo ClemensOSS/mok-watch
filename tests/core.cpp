@@ -1,7 +1,9 @@
+#include "history.hpp"
 #include "core.hpp"
 
-int main()
+int main(int argc, char** argv)
 {
+	QCoreApplication app(argc, argv);
 	Settings settings;
 	settings.monitor = settings.automatic = settings.reboot = true;
 	for (int limit = 1; limit <= 5; ++limit)
@@ -29,5 +31,10 @@ int main()
 	catch (const std::runtime_error&)
 	{
 	}
+	QTemporaryDir directory;
+	History history(directory.filePath("test.db"), true, true);
+	history.setAttempts(1);
+	History reopened(directory.filePath("test.db"), false);
+	require(reopened.attempts() == 1, "Counter must survive reopening");
 	return 0;
 }

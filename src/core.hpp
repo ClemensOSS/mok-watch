@@ -38,7 +38,6 @@ struct Settings
 
 QList<QByteArray> signatureList(QByteArray data);
 bool pending();
-bool enrolled(const Key& key);
 
 struct Decision
 {

@@ -116,28 +116,23 @@ bool pending()
 	return !run("/usr/bin/mokutil", {"--list-new"}).isEmpty() || !run("/usr/bin/mokutil", {"--list-delete"}).isEmpty();
 }
 
-bool enrolled(const Key& key)
+QString Key::status() const
 {
+	if (!enabled)
+		return "Disabled";
 	QTemporaryFile file;
-	require(file.open() && file.write(key.der) == key.der.size() && file.flush(), "Cannot stage certificate");
+	require(file.open() && file.write(der) == der.size() && file.flush(), "Cannot stage certificate");
 	QProcess process;
 	process.start("/usr/bin/mokutil", {"--ignore-keyring", "--test-key", file.fileName()});
 	require(process.waitForFinished(10000) && process.exitStatus() == QProcess::NormalExit, "MOK check failed");
 	const auto output = QString::fromUtf8(process.readAllStandardOutput()).trimmed();
 	require(process.readAllStandardError().isEmpty(), "MOK check reported an error");
 	if (process.exitCode() == 1 && output == file.fileName() + " is already enrolled")
-		return true;
-	require(process.exitCode() == 0 && output == file.fileName() + " is not enrolled", "Unrecognized MOK status. " + output);
-	return false;
-}
-
-QString Key::status() const
-{
-	if (!enabled)
-		return "Disabled";
-	if (enrolled(*this))
 		return "Enrolled";
-	return pending() ? "Missing · request pending" : "Missing";
+	if (output == file.fileName() + " is already in the enrollment request")
+		return "Pending";
+	require(process.exitCode() == 0 && output == file.fileName() + " is not enrolled", "Unrecognized MOK status. " + output);
+	return "Missing";
 }
 
 Decision decide(const Settings& settings, bool manual, bool busy, int attempts, bool missing)

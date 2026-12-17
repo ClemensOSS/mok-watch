@@ -1,0 +1,20 @@
+[Unit]
+Description=Check approved Machine Owner Keys before login
+After=local-fs.target
+Before=systemd-user-sessions.service display-manager.service
+ConditionPathExists=/etc/mok-watch/config.json
+ConditionKernelCommandLine=!mok-watch.disable=1
+ConditionPathExists=/sys/firmware/efi/efivars
+RefuseManualStart=yes
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/mok-watch/mok-watch-helper --boot
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=full
+TimeoutStartSec=90
+
+[Install]
+WantedBy=multi-user.target
