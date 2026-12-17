@@ -34,14 +34,17 @@ class Window : public QDialog
 	QTableWidget* _keys = new QTableWidget;
 	QTableWidget* _events = new QTableWidget;
 	QLineEdit* _filter = new QLineEdit;
-	QCheckBox* _monitor = new QCheckBox("Check selected certificates before login");
-	QCheckBox* _automatic = new QCheckBox("Request enrollment of missing certificates");
-	QCheckBox* _reboot = new QCheckBox("Reboot automatically after verifying the request");
+	QCheckBox* _monitor = new QCheckBox("Monitor certificate enrollment at startup");
+	QCheckBox* _automatic = new QCheckBox("Automatically request enrollment of missing keys");
+	QCheckBox* _reboot = new QCheckBox("Reboot automatically to confirm enrollment");
 	QCheckBox* _reset = new QCheckBox("Reset attempts on Apply");
 	QCheckBox* _clear = new QCheckBox("Clear password");
 	QSpinBox* _limit = new QSpinBox;
 	QLabel* _attempts = new QLabel;
-	QLabel* _status = new QLabel;
+	QLabel* _bootStatus = new QLabel;
+	QLabel* _monitorStatus = new QLabel;
+	QLabel* _passwordStatus = new QLabel;
+	QPushButton* _testPassword;
 	QLineEdit* _password = new QLineEdit;
 	QLineEdit* _confirm = new QLineEdit;
 	QJsonObject _saved;
@@ -73,6 +76,39 @@ class Window : public QDialog
 		return control;
 	}
 
+	static QToolButton* help(QWidget* field, const QString& name, const QString& explanation)
+	{
+		auto info = new QToolButton;
+		info->setText("ⓘ");
+		auto font = info->font();
+		font.setPixelSize(info->fontMetrics().height() + 2);
+		info->setFont(font);
+		auto colors = info->palette();
+		colors.setColor(QPalette::ButtonText, colors.color(QPalette::Link));
+		info->setPalette(colors);
+		info->setAutoRaise(true);
+		info->setFocusPolicy(Qt::StrongFocus);
+		info->setAccessibleName("Help for " + name);
+		info->setAccessibleDescription(explanation);
+		info->setToolTip("<p>" + explanation.toHtmlEscaped() + "</p>");
+		field->setToolTip(info->toolTip());
+		connect(info, &QToolButton::clicked, info, [info]
+		{
+			QToolTip::showText(info->mapToGlobal(info->rect().bottomLeft()), info->toolTip(), info, {}, 15000);
+		});
+		return info;
+	}
+
+	static void status(QLabel* label, bool active, const QString& on, const QString& off)
+	{
+		bool dark = label->palette().color(QPalette::Window).lightness() < 128;
+		QString color = active ? (dark ? "#62d994" : "#13753e") : (dark ? "#e5b557" : "#995400");
+		auto text = active ? on : off;
+		label->setText(QString("<b style='color:%1; font-size:large'>%2</b>&nbsp; %3")
+			.arg(color, active ? "✓" : "○", text));
+		label->setAccessibleName(text);
+	}
+
 	static void setupTable(QTableWidget* table, const QStringList& headers)
 	{
 		table->setColumnCount(headers.size());
@@ -93,7 +129,7 @@ class Window : public QDialog
 		if (!QFileInfo::exists(databasePath))
 			return;
 		History history(databasePath, false);
-		_attempts->setText(QString("%1 used").arg(history.attempts()));
+		_attempts->setText(QString("Attempts used     %1").arg(history.attempts()));
 		auto events = history.query("SELECT time,name,event,hardware,fingerprint FROM events ORDER BY rowid DESC");
 		while (events.next())
 		{
@@ -136,17 +172,26 @@ class Window : public QDialog
 
 	void refresh()
 	{
-		QString boot = "Unknown";
 		try
 		{
-			boot = secureBoot() ? "Enabled" : "Disabled";
+			status(_bootStatus, secureBoot(), "Secure Boot", "Secure Boot off");
+			_bootStatus->setToolTip("Current Secure Boot state reported by mokutil.");
 		}
 		catch (const std::exception& error)
 		{
-			_status->setToolTip(error.what());
+			_bootStatus->setText("?  Secure Boot unknown");
+			_bootStatus->setAccessibleName("Secure Boot unknown");
+			_bootStatus->setToolTip(error.what());
 		}
-		auto unit = QFileInfo("/etc/systemd/system/multi-user.target.wants/mok-watch.service");
-		_status->setText("Secure Boot    " + boot + "          Boot monitoring    " + (unit.exists() ? "Enabled" : "Disabled"));
+		bool monitoring = QFileInfo::exists("/etc/systemd/system/multi-user.target.wants/mok-watch.service");
+		status(_monitorStatus, monitoring, "Boot monitoring", "Boot monitoring off");
+		_monitorStatus->setToolTip("Shows whether the systemd check is enabled for the next boot.");
+		_passwordSet = QFileInfo::exists(hashPath);
+		status(_passwordStatus, _passwordSet, "MOK password saved", "No MOK password saved");
+		_passwordStatus->setToolTip("Shows whether a password hash is stored on disk. Use Test password to check it.");
+		_password->setPlaceholderText(_passwordSet ? "New password (optional)" : "8–16 ASCII letters or digits");
+		_testPassword->setEnabled(_passwordSet);
+		_clear->setEnabled(_passwordSet);
 		updateRequests();
 		showHistory();
 		QSignalBlocker blocker(_keys);
@@ -250,6 +295,23 @@ class Window : public QDialog
 		return current() != _saved || !_password->text().isEmpty() || !_confirm->text().isEmpty() || _clear->isChecked() || _reset->isChecked();
 	}
 
+	void testPassword()
+	{
+		bool accepted = false;
+		auto password = QInputDialog::getText(this, "Test saved MOK password",
+			"Enter the MOK password to check against the saved hash.\nAdministrator authentication follows. No settings will change.",
+			QLineEdit::Password, {}, &accepted);
+		if (!accepted)
+			return;
+		auto input = QJsonDocument(QJsonObject{{"password", password}}).toJson(QJsonDocument::Compact);
+		auto result = run("/usr/bin/pkexec", {"/usr/libexec/mok-watch/mok-watch-helper", "--verify-password"}, input);
+		require(result == "match" || result == "mismatch", "Could not verify the saved password.");
+		if (result == "match")
+			QMessageBox::information(this, "MOK Watch", "The password matches the saved MOK password.");
+		else
+			QMessageBox::warning(this, "MOK Watch", "The password does not match the saved MOK password.");
+	}
+
 	void apply()
 	{
 		require(_password->text() == _confirm->text(), "Passwords differ");
@@ -293,8 +355,6 @@ class Window : public QDialog
 		_clear->setChecked(false);
 		_password->clear();
 		_confirm->clear();
-		_passwordSet = json["passwordSet"].toBool();
-		_password->setPlaceholderText(_passwordSet ? "Configured · leave blank to keep" : "8–16 ASCII letters or digits");
 		_saved = current();
 		refresh();
 	}
@@ -310,7 +370,13 @@ public:
 		setWindowTitle("MOK Watch");
 		resize(820, 530);
 		auto layout = new QVBoxLayout(this);
-		layout->addWidget(_status);
+		auto header = new QHBoxLayout;
+		layout->addLayout(header);
+		header->addWidget(_bootStatus);
+		header->addStretch();
+		header->addWidget(_monitorStatus);
+		header->addStretch();
+		header->addWidget(_passwordStatus);
 		auto tabs = new QTabWidget;
 		layout->addWidget(tabs);
 		auto page = new QWidget;
@@ -337,13 +403,32 @@ public:
 		row->addStretch();
 		_check = button(row, "Check now", [this] { request("--check"); });
 		_enroll = button(row, "Enroll missing…", [this] { request("--enroll"); });
+		_check->setToolTip("Check saved certificates and record the results in History. No enrollment or reboot.");
+		_enroll->setToolTip("Queue missing selected certificates now. Reboot manually to confirm them in MokManager.");
+		row->addWidget(help(_check, "manual checks",
+			"Check now records enrollment status in History. Refresh only updates the display. "
+			"Enroll missing queues a request for your next reboot. Neither action reboots the computer."));
 		panel->addWidget(_guidance);
 		auto group = new QGroupBox("Boot recovery");
 		panel->addWidget(group);
 		auto grid = new QGridLayout(group);
-		grid->addWidget(_monitor, 0, 0);
-		grid->addWidget(_automatic, 1, 0);
-		grid->addWidget(_reboot, 2, 0);
+		auto option = [grid](int index, QCheckBox* box, const QString& explanation)
+		{
+			auto line = new QHBoxLayout;
+			line->addSpacing(16 * index);
+			line->addWidget(box);
+			line->addWidget(help(box, box->text(), explanation));
+			line->addStretch();
+			grid->addLayout(line, index, 0);
+		};
+		option(0, _monitor, "Check selected certificates before login and record their status in History. "
+			"On its own, monitoring never requests enrollment or reboots.");
+		option(1, _automatic, "Queue missing certificates from the approved copies using the saved password. "
+			"You still confirm in MokManager. With automatic reboot off, this waits for your next restart.");
+		option(2, _reboot, "Restart before login only after the queued certificates have been verified. "
+			"Choose Enroll MOK and enter the saved password. Skipping confirmation consumes an attempt.");
+		grid->setColumnStretch(0, 1);
+		grid->setColumnMinimumWidth(1, 16);
 		auto updateControls = [this]
 		{
 			_automatic->setEnabled(_monitor->isChecked());
@@ -356,19 +441,28 @@ public:
 		updateControls();
 		_limit->setRange(1, 5);
 		_limit->setPrefix("Maximum attempts    ");
-		grid->addWidget(_limit, 0, 1);
-		grid->addWidget(_attempts, 0, 2);
-		grid->addWidget(_reset, 1, 1, 1, 2);
-		auto passwordRow = new QHBoxLayout;
-		panel->addLayout(passwordRow);
-		passwordRow->addWidget(new QLabel("MOK password"));
+		grid->addWidget(_limit, 0, 2);
+		grid->addWidget(help(_limit, "maximum attempts", "Limit automatic requests to 1–5 attempts across all selected keys. "
+			"An attempt counts before the import starts, even if it fails. At the limit, boot continues normally."), 0, 3);
+		grid->addWidget(_attempts, 1, 2);
+		grid->addWidget(_reset, 2, 2);
+		grid->addWidget(help(_reset, "reset attempts", "Click Apply to allow automatic retries again. "
+			"The count also resets when all selected certificates are confirmed enrolled."), 2, 3);
+		auto passwordGroup = new QGroupBox("MOK password");
+		panel->addWidget(passwordGroup);
+		auto passwordRow = new QHBoxLayout(passwordGroup);
 		for (auto* entry : {_password, _confirm})
 		{
 			entry->setEchoMode(QLineEdit::Password);
 			passwordRow->addWidget(entry, 1);
 		}
 		_confirm->setPlaceholderText("Confirm new password");
+		_testPassword = button(passwordRow, "Test password…", [this] { testPassword(); });
+		_testPassword->setToolTip("Verify the saved password, ignoring unsaved edits. Requires administrator authentication.");
 		passwordRow->addWidget(_clear);
+		passwordRow->addWidget(help(_password, "MOK password", "Use 8–16 ASCII letters or digits for MokManager. "
+			"Apply saves only a salted hash. Test password checks the saved hash without changing it. "
+			"Disable automatic enrollment before clearing the password."));
 		connect(_clear, &QCheckBox::toggled, this, [this](bool clear)
 		{
 			for (auto* field : {_password, _confirm})
@@ -377,7 +471,6 @@ public:
 				field->setDisabled(clear);
 			}
 		});
-		panel->addWidget(new QLabel("Use a dedicated password. Confirm enrollment in MokManager at the next boot."));
 		auto log = new QWidget;
 		tabs->addTab(log, "History");
 		auto logLayout = new QVBoxLayout(log);
@@ -388,7 +481,7 @@ public:
 		logLayout->addWidget(_events);
 		auto controls = new QHBoxLayout;
 		layout->addLayout(controls);
-		button(controls, "Refresh", [this] { refresh(); });
+		button(controls, "Refresh", [this] { refresh(); })->setToolTip("Update the display without writing to History.");
 		controls->addStretch();
 		button(controls, "Apply", [this] { apply(); });
 		button(controls, "OK", [this]
@@ -416,6 +509,11 @@ int main(int argc, char** argv)
 		window.show();
 		if (application.arguments().contains("--smoke-test"))
 		{
+			for (auto* info : window.findChildren<QToolButton*>())
+			{
+				if (info->text() == "ⓘ" && (info->accessibleName().isEmpty() || info->toolTip().isEmpty()))
+					return 1;
+			}
 			if (!QFileInfo::exists(configPath) && !window.firstLaunchReady())
 				return 1;
 			QTimer::singleShot(50, &application, &QCoreApplication::quit);

@@ -1,3 +1,10 @@
+mok-watch (0.1.2) unstable; urgency=medium
+
+  * Show saved password and boot status with contextual help.
+  * Test the saved enrollment password without modifying recovery state.
+
+ -- ClemensOSS <ClemensOSS@users.noreply.github.com>  Thu, 17 Dec 2026 14:36:00 +0100
+
 mok-watch (0.1.1) unstable; urgency=medium
 
   * Guide first-time setup before privileged checks and enrollment.
