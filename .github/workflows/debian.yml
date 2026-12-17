@@ -1,0 +1,80 @@
+name: Debian
+on:
+  push:
+    branches: [main, 'feature/**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: debian-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  build:
+    name: Debian 13 amd64
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    timeout-minutes: 25
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates build-essential
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build source and binary packages and run CTest
+        run: |
+          apt-get build-dep -y --no-install-recommends .
+          version=$(dpkg-parsechangelog -SVersion)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then test "$GITHUB_REF_NAME" = "v$version"; fi
+          grep -Fx "project(mok-watch VERSION $version LANGUAGES CXX)" CMakeLists.txt
+          mkdir -p /tmp/packages/mok-watch
+          git -c safe.directory="$PWD" archive HEAD | tar -x -C /tmp/packages/mok-watch
+          cd /tmp/packages/mok-watch
+          dpkg-buildpackage -us -uc -j4
+          cd ..
+          mkdir artifacts
+          cp mok-watch_*.deb *.dsc *.tar.xz artifacts/
+          cd artifacts
+          sha256sum * > SHA256SUMS
+      - name: Test installed package and disabled service
+        run: |
+          apt-get install -y --no-install-recommends /tmp/packages/artifacts/mok-watch_*.deb
+          QT_QPA_PLATFORM=offscreen mok-watch --smoke-test
+          test "$(systemctl is-enabled mok-watch.service || true)" = disabled
+          test ! -f /etc/mok-watch/config.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mok-watch-trixie-amd64
+          path: /tmp/packages/artifacts/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  release:
+    name: Draft release
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mok-watch-trixie-amd64
+      - name: Verify and attach packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --draft --verify-tag --generate-notes --title "MOK Watch $GITHUB_REF_NAME" \
+            ./*.deb ./*.dsc ./*.tar.xz SHA256SUMS
