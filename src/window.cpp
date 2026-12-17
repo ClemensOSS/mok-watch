@@ -1,4 +1,6 @@
+#include <optional>
 #include "history.hpp"
+#include "DesktopAppearance.hpp"
 #include <QtWidgets>
 
 static QString localTime(const QVariant& time)
@@ -61,16 +63,55 @@ static QPalette themePalette(const QString& theme, const QPalette& desktop)
 	return palette;
 }
 
+class StatusIndicator : public QLabel
+{
+	std::optional<bool> _active;
+
+	void render()
+	{
+		if (!_active.has_value())
+			return;
+		bool dark = palette().color(QPalette::Window).lightness() < 128;
+		QString color = *_active ? (dark ? "#62d994" : "#13753e") : (dark ? "#ff8585" : "#b42331");
+		setText(QString("<b style='color:%1; font-size:large'>%2</b>&nbsp; %3")
+			.arg(color, *_active ? "✓" : "✗", accessibleName()));
+	}
+
+protected:
+	void changeEvent(QEvent* event) override
+	{
+		QLabel::changeEvent(event);
+		if (event->type() == QEvent::PaletteChange)
+			render();
+	}
+
+public:
+	void setState(bool active, const QString& on, const QString& off)
+	{
+		_active = active;
+		setAccessibleName(active ? on : off);
+		render();
+	}
+
+	void setUnknown(const QString& name)
+	{
+		_active.reset();
+		setAccessibleName(name);
+		setText("?  " + name);
+	}
+};
+
 class Window : public QDialog
 {
 	Settings _settings;
+	DesktopAppearance _desktop;
 	QComboBox* _theme = new QComboBox;
 	QSettings _preferences{"ClemensOSS", "MOK Watch"};
 	QPushButton* _apply = nullptr;
 	QTableWidget* _certificates = new QTableWidget;
-	QLabel* _startup = new QLabel;
-	QLabel* _enrollment = new QLabel;
-	QLabel* _restart = new QLabel;
+	StatusIndicator* _startup = new StatusIndicator;
+	StatusIndicator* _enrollment = new StatusIndicator;
+	StatusIndicator* _restart = new StatusIndicator;
 	QLabel* _unconfigured = new QLabel("No saved configuration. Add a certificate in Settings and click Apply.");
 	QLabel* _attemptSummary = new QLabel;
 	QLabel* _lastCheck = new QLabel;
@@ -86,9 +127,9 @@ class Window : public QDialog
 	QSpinBox* _limit = new QSpinBox;
 	int _count = 0;
 	QLabel* _attempts = new QLabel;
-	QLabel* _bootStatus = new QLabel;
-	QLabel* _monitorStatus = new QLabel;
-	QLabel* _passwordStatus = new QLabel;
+	StatusIndicator* _bootStatus = new StatusIndicator;
+	StatusIndicator* _monitorStatus = new StatusIndicator;
+	StatusIndicator* _passwordStatus = new StatusIndicator;
 	QPushButton* _testPassword;
 	QLineEdit* _password = new QLineEdit;
 	QLineEdit* _confirm = new QLineEdit;
@@ -137,16 +178,6 @@ class Window : public QDialog
 			QToolTip::showText(info->mapToGlobal(info->rect().bottomLeft()), info->toolTip(), info, {}, 15000);
 		});
 		return info;
-	}
-
-	static void status(QLabel* label, bool active, const QString& on, const QString& off)
-	{
-		bool dark = label->palette().color(QPalette::Window).lightness() < 128;
-		QString color = active ? (dark ? "#62d994" : "#13753e") : (dark ? "#ff8585" : "#b42331");
-		auto text = active ? on : off;
-		label->setText(QString("<b style='color:%1; font-size:large'>%2</b>&nbsp; %3")
-			.arg(color, active ? "✓" : "✗", text));
-		label->setAccessibleName(text);
 	}
 
 	static void setupTable(QTableWidget* table, const QStringList& headers)
@@ -225,11 +256,11 @@ class Window : public QDialog
 		bool configured = QFileInfo::exists(configPath);
 		auto saved = configured ? Settings::parse(QJsonDocument::fromJson(readFile(configPath)).object()) : Settings{};
 		_unconfigured->setVisible(!configured);
-		for (auto* field : {_startup, _enrollment, _restart, _attemptSummary, _lastCheck})
+		for (auto* field : QList<QLabel*>{_startup, _enrollment, _restart, _attemptSummary, _lastCheck})
 			field->setVisible(configured);
-		status(_startup, saved.monitor, "Startup checks", "Startup checks off");
-		status(_enrollment, saved.automatic, "Automatic enrollment", "Automatic enrollment off");
-		status(_restart, saved.reboot, "Automatic reboot", "Automatic reboot off");
+		_startup->setState(saved.monitor, "Startup checks", "Startup checks off");
+		_enrollment->setState(saved.automatic, "Automatic enrollment", "Automatic enrollment off");
+		_restart->setState(saved.reboot, "Automatic reboot", "Automatic reboot off");
 		_attemptSummary->setText(QString("Automatic attempts    %1 of %2 used").arg(_count).arg(saved.limit));
 		_lastCheck->setText("Last check    No checks recorded");
 		_certificates->setRowCount(0);
@@ -278,20 +309,19 @@ class Window : public QDialog
 	{
 		try
 		{
-			status(_bootStatus, secureBoot(), "Secure Boot", "Secure Boot off");
+			_bootStatus->setState(secureBoot(), "Secure Boot", "Secure Boot off");
 			_bootStatus->setToolTip("Current Secure Boot state reported by mokutil.");
 		}
 		catch (const std::exception& error)
 		{
-			_bootStatus->setText("?  Secure Boot unknown");
-			_bootStatus->setAccessibleName("Secure Boot unknown");
+			_bootStatus->setUnknown("Secure Boot unknown");
 			_bootStatus->setToolTip(error.what());
 		}
 		bool monitoring = QFileInfo::exists("/etc/systemd/system/multi-user.target.wants/mok-watch.service");
-		status(_monitorStatus, monitoring, "Boot monitoring", "Boot monitoring off");
+		_monitorStatus->setState(monitoring, "Boot monitoring", "Boot monitoring off");
 		_monitorStatus->setToolTip("Shows whether the systemd check is enabled for the next boot.");
 		_passwordSet = QFileInfo::exists(hashPath);
-		status(_passwordStatus, _passwordSet, "MOK password saved", "No MOK password saved");
+		_passwordStatus->setState(_passwordSet, "MOK password saved", "No MOK password saved");
 		_passwordStatus->setToolTip("Shows whether a password hash is stored on disk. Use Test password to check it.");
 		_password->setPlaceholderText(_passwordSet ? "New password (optional)" : "8–16 ASCII letters or digits");
 		_testPassword->setEnabled(_passwordSet);
@@ -483,7 +513,7 @@ public:
 		summary->addWidget(configuration);
 		auto fields = new QVBoxLayout(configuration);
 		fields->setSpacing(3);
-		for (auto* field : {_unconfigured, _startup, _enrollment, _restart, _attemptSummary, _lastCheck})
+		for (auto* field : QList<QLabel*>{_unconfigured, _startup, _enrollment, _restart, _attemptSummary, _lastCheck})
 			fields->addWidget(field);
 		_savedNotice->setText("Unsaved changes in Settings are not shown here.");
 		summary->addWidget(_savedNotice);
@@ -658,7 +688,7 @@ public:
 		connect(_limit, &QSpinBox::valueChanged, this, &Window::updateRequests);
 		auto setTheme = [this, desktop = QApplication::palette()]
 		{
-			auto palette = themePalette(_theme->currentText(), desktop);
+			auto palette = themePalette(_desktop.resolve(_theme->currentText()), desktop);
 			QApplication::setPalette(palette);
 			palette.setColor(QPalette::ButtonText, palette.color(QPalette::Link));
 			for (auto* info : findChildren<QToolButton*>())
@@ -668,6 +698,11 @@ public:
 			}
 			updateRequests();
 		};
+		connect(&_desktop, &DesktopAppearance::changed, this, [this, setTheme]
+		{
+			if (_theme->currentText() == "System")
+				setTheme();
+		});
 		connect(_theme, &QComboBox::currentIndexChanged, this, setTheme);
 		setTheme();
 		load();
@@ -688,6 +723,13 @@ int main(int argc, char** argv)
 				if (info->text() == "ⓘ" && (info->accessibleName().isEmpty() || info->toolTip().isEmpty()))
 					return 1;
 			}
+			StatusIndicator indicator;
+			indicator.setState(false, "On", "Off");
+			if (!indicator.text().contains("✗"))
+				return 1;
+			indicator.setState(true, "On", "Off");
+			if (!indicator.text().contains("✓"))
+				return 1;
 			auto tabs = window.findChild<QTabWidget*>();
 			auto theme = window.findChild<QComboBox*>();
 			if (!tabs || tabs->count() != 3 || tabs->tabText(0) != "Status" || tabs->tabText(1) != "Settings" || !theme)
