@@ -1,8 +1,8 @@
 # MOK Watch
 
-MOK Watch checks selected Machine Owner Key (MOK) certificates when Debian boots.
-If a firmware update clears a certificate, the optional recovery service can queue
-it for enrollment and reboot once. Confirm the request locally in MokManager.
+After a BIOS update, Secure Boot may stop trusting the certificate used to sign kernel modules such as your NVIDIA driver. MOK Watch checks your selected Machine Owner Key (MOK) certificates when Debian starts. If one is missing, it can request enrollment and optionally restart the computer.
+
+**You approve the certificate at the computer before Debian starts.** On the next boot, look for a blue screen called **MokManager**. Use the keyboard to review the request and enter the MOK password you set in MOK Watch. [See the steps below](#approve-a-certificate-at-boot).
 
 [Download the latest release](https://github.com/ClemensOSS/mok-watch/releases/latest) · [Setup](#setup-on-debian) · [Recovery and trust](#recovery-and-trust)
 
@@ -23,28 +23,56 @@ Download the amd64 package for your Debian suite from [GitHub Releases](https://
 | Debian 13 (trixie) | [mok-watch_0.1.5_amd64.deb](https://github.com/ClemensOSS/mok-watch/releases/download/v0.1.5/mok-watch_0.1.5_amd64.deb) |
 | Debian unstable (sid) | [mok-watch_0.1.5_sid_amd64.deb](https://github.com/ClemensOSS/mok-watch/releases/download/v0.1.5/mok-watch_0.1.5_sid_amd64.deb) |
 
-Run the following from the download directory, substituting the sid filename on unstable.
+From the download directory, run the command for your Debian version.
+
+**Debian 13 (trixie)**
 
 ```sh
 sudo apt install ./mok-watch_0.1.5_amd64.deb
-mok-watch
 ```
 
-The **Status** tab shows system state, saved recovery settings, the last check and certificate status. In **Settings**, choose **System**, **Light** or **Dark** under **Appearance**. System follows the desktop portal’s color preference and falls back to Qt when unavailable. Apply saves the theme for your user account. Changing only the theme requires no administrator authentication.
+**Debian unstable (sid)**
 
-1. In **Settings**, open **Add certificate**. Choose **DKMS signing certificate** for `/var/lib/dkms/mok.pub` or **Browse for a certificate file…** for another DER or PEM public certificate. Both options add a certificate to the monitoring list. Verify its SHA-256 fingerprint before trusting it. Never select a private key.
-2. Select **Monitor certificate enrollment at startup**. For monitoring alone, leave automatic requests off.
-3. For automatic recovery, enable enrollment requests and choose a dedicated password of 8 to 16 ASCII letters or digits. Remember the preboot keyboard layout. Never reuse a login password.
-4. Optionally select automatic reboot. Start with one attempt. **Apply** authenticates through Polkit and enables or disables the installed systemd unit.
-5. After applying settings, return to **Status**. **Check now** records the current state without importing or rebooting. **Enroll missing** explicitly requests enrollment for all enabled missing keys without rebooting. Both operate on the saved configuration.
+```sh
+sudo apt install ./mok-watch_0.1.5_sid_amd64.deb
+```
 
-Hover over an information button or activate it with the keyboard for help. In **Status**, green checks indicate enabled settings and red crosses indicate disabled settings. **Test password** compares a masked entry with the saved MOK password after administrator authentication. It ignores unsaved changes and leaves enrollment requests and retry counts untouched.
+Open **MOK Watch** from the desktop application menu or run `mok-watch` in a terminal. Monitoring is off on a fresh install.
 
-After a request, choose **Enroll MOK → Continue → Yes** in MokManager and enter the dedicated password.
-Check the listed certificates before confirming. Remove unneeded entries from monitoring before intentionally deleting a MOK.
-Removing an entry in MOK Watch leaves the firmware and existing requests unchanged.
+1. Open **Settings → Add certificate**. Choose **DKMS signing certificate** for `/var/lib/dkms/mok.pub` or **Browse for a certificate file…** for another DER or PEM public certificate. Verify its SHA-256 fingerprint. Never select a private key.
+2. Select **Monitor certificate enrollment at startup** to check certificates and record the results in **History**. This option alone never requests enrollment or reboots the computer.
+3. For automatic recovery, enable **Automatically request enrollment of missing keys**. Set a dedicated MOK password of 8 to 16 ASCII letters or digits. Use a password you can type on the preboot keyboard layout. Never reuse your login password.
+4. Choose whether to reboot automatically. Start with one attempt. Without automatic reboot, the request waits for your next restart.
+5. Click **Apply** and authenticate as an administrator. Open **Status** to see the saved configuration and current certificate status. If the certificate already shows **Enrolled**, no further action is needed.
+
+### Check or request enrollment manually
+
+| Action | What happens |
+| --- | --- |
+| **Refresh** | Updates the display without writing to History. |
+| **Status → Check now** | Checks the saved certificates and records the result. It never requests enrollment or reboots. |
+| **Status → Enroll missing** | Queues the missing selected certificates. Restart the computer yourself when you are ready to approve them. |
+| **Settings → Test password** | Checks the password you enter against the saved MOK password after administrator authentication. It leaves the password, requests and retry count unchanged. |
+
+## Approve a certificate at boot
+
+MokManager is a menu that runs before the operating system loads. A pending enrollment request makes it appear during startup. You do not need to enter BIOS setup or open another Debian application.
+
+1. **Watch the screen as the computer restarts.** When you see **Press any key to perform MOK management**, press a key before the countdown ends.
+2. In the blue **Perform MOK management** menu, use the arrow keys to select **Enroll MOK** and press **Enter**.
+3. Use **View key** to review each pending certificate. If you see an unexpected certificate, leave the menu without approving the request. Otherwise select **Continue**, then **Yes** when asked whether to enroll the keys.
+4. Enter the **MOK password** you saved in MOK Watch when the request was created and press **Enter**. Your desktop login and administrator passwords serve a different purpose. The keyboard layout may differ from your desktop layout.
+5. Choose **Reboot**. Once Debian starts, open **MOK Watch → Status** and check that each selected certificate shows **Enrolled**.
+
+**Missed the countdown?** Let Debian start and check **Status**. If the request is still pending, restart and watch for the prompt. If the certificate shows **Missing**, use **Enroll missing** to submit a new request and restart. A skipped confirmation can use up the automatic attempt limit.
+
+## Reading the interface
+
+Green checks in **Status** indicate enabled settings and red crosses indicate disabled settings. Hover over an information button or activate it with the keyboard for help. **Settings → Appearance** offers **System**, **Light** and **Dark**. System follows the desktop portal’s color preference and falls back to Qt when unavailable. Changing only the theme requires no administrator authentication.
 
 ## Recovery and trust
+
+Remove a certificate from monitoring before intentionally deleting it from the MOK list. Removing it in MOK Watch leaves the firmware and existing requests unchanged.
 
 The GUI runs as the desktop user. The helper accepts administrator-approved certificate bytes and pins their SHA-256 fingerprints in root-owned `/etc/mok-watch/config.json`. Changes to the original files are flagged in the GUI. To rotate a key, remove the old entry and approve its replacement. The helper never imports from a source path.
 A root-only SHA-512 crypt hash in `/etc/mok-watch/password.hash` is used with `mokutil --hash-file`. Clearing or changing the password applies to future requests.
@@ -54,7 +82,7 @@ The oneshot service checks Secure Boot and shim, avoids existing requests, recor
 To skip the service once, append `mok-watch.disable=1` to the kernel command line in GRUB.
 To disable it from a console, run `sudo systemctl disable mok-watch.service`.
 For diagnostics use `journalctl -u mok-watch.service`.
-Package installation leaves monitoring disabled. Purging the package removes settings, hash and history.
+Purging the package removes settings, hash and history.
 
 The **History** tab reads `/var/lib/mok-watch/history.sqlite`. It shows local times, board and BIOS details and certificate fingerprints. The original enrollment date of a previously enrolled key is unknown. A confirmation timestamp is when MOK Watch first observed an enrolled key after observing it missing. The public certificates, source paths and history are readable by local users.
 
@@ -77,6 +105,10 @@ Only the guest calls mokutil to change EFI variables. A guest systemctl stub rec
 The test covers queueing, an existing request and cancellation at the attempt limit. Interactive MokManager confirmation requires separate testing.
 
 GitHub Actions builds, tests and installs the amd64 packages in separate trixie and sid containers. Version tags matching the Debian changelog prepare a draft release with both suite-labelled binaries, one shared Debian source package and SHA-256 checksums.
+
+## Development
+
+ClemensOSS used OpenAI Codex with GPT-6.3 Astra (`gpt-6.3-astra`) to write the application, tests, Debian packaging and documentation. The `Co-Authored-By` and `AI-Model` trailers identify the assistant and the model used for each commit.
 
 ## License and dependencies
 
