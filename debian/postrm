@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = purge ]; then
+	rm -f /etc/mok-watch/password.hash /etc/mok-watch/config.json
+	rm -f /var/lib/mok-watch/history.sqlite /var/lib/mok-watch/history.sqlite-journal /var/lib/mok-watch/lock
+	rmdir --ignore-fail-on-non-empty /etc/mok-watch /var/lib/mok-watch 2>/dev/null || true
+fi
+
+#DEBHELPER#
