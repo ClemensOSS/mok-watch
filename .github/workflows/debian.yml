@@ -15,12 +15,17 @@ concurrency:
 
 jobs:
   build:
-    name: Debian 13 amd64
+    name: Debian ${{ matrix.suite }} amd64
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [trixie, sid]
     runs-on: ubuntu-24.04
-    container: debian:trixie
+    container: debian:${{ matrix.suite }}
     timeout-minutes: 25
     env:
       DEBIAN_FRONTEND: noninteractive
+      SUITE: ${{ matrix.suite }}
     steps:
       - name: Install build tools
         run: |
@@ -38,10 +43,17 @@ jobs:
           mkdir -p /tmp/packages/mok-watch
           git -c safe.directory="$PWD" archive HEAD | tar -x -C /tmp/packages/mok-watch
           cd /tmp/packages/mok-watch
-          dpkg-buildpackage -us -uc -j4
+          if [ "$SUITE" = trixie ]; then
+            dpkg-buildpackage -us -uc -j4
+          else
+            dpkg-buildpackage -b -us -uc -j4
+          fi
           cd ..
           mkdir artifacts
-          cp mok-watch_*.deb *.dsc *.tar.xz artifacts/
+          cp "mok-watch_${version}_amd64.deb" "artifacts/mok-watch_${version}_${SUITE}_amd64.deb"
+          if [ "$SUITE" = trixie ]; then
+            cp *.dsc *.tar.xz artifacts/
+          fi
           cd artifacts
           sha256sum * > SHA256SUMS
       - name: Test installed package and disabled service
@@ -52,7 +64,7 @@ jobs:
           test ! -f /etc/mok-watch/config.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mok-watch-trixie-amd64
+          name: mok-watch-${{ matrix.suite }}-amd64
           path: /tmp/packages/artifacts/
           if-no-files-found: error
           retention-days: 14
@@ -69,12 +81,20 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: mok-watch-trixie-amd64
+          pattern: mok-watch-*-amd64
       - name: Verify and attach packages
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha256sum --check SHA256SUMS
+          mkdir release
+          for suite in trixie sid; do
+            dir="mok-watch-${suite}-amd64"
+            (cd "$dir" && sha256sum --check SHA256SUMS)
+            cp "$dir/mok-watch_${GITHUB_REF_NAME#v}_${suite}_amd64.deb" release/
+          done
+          cp mok-watch-trixie-amd64/*.dsc mok-watch-trixie-amd64/*.tar.xz release/
+          cd release
+          sha256sum *.deb *.dsc *.tar.xz > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --draft --verify-tag --generate-notes --title "MOK Watch $GITHUB_REF_NAME" \
             ./*.deb ./*.dsc ./*.tar.xz SHA256SUMS

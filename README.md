@@ -4,7 +4,7 @@ MOK Watch checks selected Machine Owner Key (MOK) certificates when Debian boots
 If a firmware update clears a certificate, the optional recovery service can queue
 it for enrollment and reboot once. Confirm the request locally in MokManager.
 
-[Download the latest release](https://github.com/ClemensOSS/mok-watch/releases/latest) · [Setup](#setup-on-debian-13) · [Recovery and trust](#recovery-and-trust)
+[Download the latest release](https://github.com/ClemensOSS/mok-watch/releases/latest) · [Setup](#setup-on-debian) · [Recovery and trust](#recovery-and-trust)
 
 ![Status in dark mode showing Secure Boot, recovery settings and two enrolled certificates](docs/screenshots/status.png)
 
@@ -14,9 +14,16 @@ it for enrollment and reboot once. Confirm the request locally in MokManager.
 
 *Screenshots use demo certificates and sample enrollment history. Select an image to enlarge it.*
 
-## Setup on Debian 13
+## Setup on Debian
 
-Download the amd64 `.deb` from [GitHub Releases](https://github.com/ClemensOSS/mok-watch/releases/latest). From the download directory, run
+Download the amd64 package for your Debian suite from [GitHub Releases](https://github.com/ClemensOSS/mok-watch/releases/latest).
+
+| Debian suite | Version 0.1.5 |
+| --- | --- |
+| Debian 13 (trixie) | [mok-watch_0.1.5_amd64.deb](https://github.com/ClemensOSS/mok-watch/releases/download/v0.1.5/mok-watch_0.1.5_amd64.deb) |
+| Debian unstable (sid) | [mok-watch_0.1.5_sid_amd64.deb](https://github.com/ClemensOSS/mok-watch/releases/download/v0.1.5/mok-watch_0.1.5_sid_amd64.deb) |
+
+Run the following from the download directory, substituting the sid filename on unstable.
 
 ```sh
 sudo apt install ./mok-watch_0.1.5_amd64.deb
@@ -62,14 +69,14 @@ dpkg-buildpackage -S -us -uc
 sbuild --chroot-mode=unshare --dist=trixie ../mok-watch_0.1.5.dsc
 ```
 
-The last command needs an existing trixie sbuild chroot.
+The last command needs an existing trixie sbuild chroot. Substitute `--dist=sid` to build in a sid chroot.
 For the optional amd64 Secure Boot integration test, run `bash tests/uefi.sh` after building.
 It uses Debian's signed kernel with an xz-compressed efivarfs module, shim, signed GRUB, OVMF, QEMU, BusyBox, Python 3, OpenSSL, mokutil and cpio.
 It creates a temporary guest with two generated certificates and a disposable firmware store.
 Only the guest calls mokutil to change EFI variables. A guest systemctl stub records reboot requests.
 The test covers queueing, an existing request and cancellation at the attempt limit. Interactive MokManager confirmation requires separate testing.
 
-GitHub Actions builds and installs Debian packages in a trixie container. Version tags matching the Debian changelog prepare a draft release with the runtime package, source and SHA-256 checksums.
+GitHub Actions builds, tests and installs the amd64 packages in separate trixie and sid containers. Version tags matching the Debian changelog prepare a draft release with both suite-labelled binaries, one shared Debian source package and SHA-256 checksums.
 
 ## License and dependencies
 
